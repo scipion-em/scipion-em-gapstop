@@ -76,3 +76,8 @@ SCORES = 'scores'
 ANGLES = 'angles'
 PARTICLE_LIST_FILE = 'particleList'
 PARTICLES_DATA_FILE = 'particlesData'
+
+# Positions of the motive lists (x, y, z columns) are 1-based voxel indices (cryoCAT writes
+# the index of the scores map + 1), while Scipion's coordinates referred to the
+# BOTTOM_LEFT_CORNER are 0-based: this offset is subtracted when reading them.
+MOTL_POSITION_OFFSET = 1

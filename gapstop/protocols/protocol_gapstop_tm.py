@@ -47,7 +47,7 @@ from pyworkflow.utils import Message, makePath, getExt, createLink, cyanStr, red
 import itertools
 from scipion.constants import PYTHON
 from tomo.objects import SetOfTiltSeries, CTFTomo
-from tomo.utils import getObjFromRelation, getCommonTsAndCtfElements
+from tomo.utils import getObjFromRelation, getPresentAcqOrdersTsAndCtf
 
 logger = logging.getLogger(__name__)
 
@@ -349,7 +349,7 @@ np.savetxt('{angleListFile}', angles, fmt='%.2f', delimiter=',')
             tomo = self.tomoDict[tsId]
             ts = self.tsDict[tsId]
             ctf = self.ctfDict[tsId]
-            presentAcqOrders = getCommonTsAndCtfElements(ts, ctf)
+            presentAcqOrders = getPresentAcqOrdersTsAndCtf(ts, ctf)
             if len(presentAcqOrders) == 0:
                 raise Exception(f'tsId = {tsId} -> No common acquisition orders found between the '
                                 f'tilt-series and the CTF.')
