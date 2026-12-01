@@ -47,7 +47,9 @@ from pyworkflow.utils import Message, makePath, getExt, createLink, cyanStr, red
 import itertools
 from scipion.constants import PYTHON
 from tomo.objects import SetOfTiltSeries, CTFTomo
-from tomo.utils import getObjFromRelation, getCommonTsAndCtfElements
+from tomo.utils import getObjFromRelation, getPresentAcqOrdersTsAndCtf
+
+ANGS_TO_MICRONS = 1e-4
 
 logger = logging.getLogger(__name__)
 
@@ -349,7 +351,7 @@ np.savetxt('{angleListFile}', angles, fmt='%.2f', delimiter=',')
             tomo = self.tomoDict[tsId]
             ts = self.tsDict[tsId]
             ctf = self.ctfDict[tsId]
-            presentAcqOrders = getCommonTsAndCtfElements(ts, ctf)
+            presentAcqOrders = getPresentAcqOrdersTsAndCtf(ts, ctf)
             if len(presentAcqOrders) == 0:
                 raise Exception(f'tsId = {tsId} -> No common acquisition orders found between the '
                                 f'tilt-series and the CTF.')
@@ -369,16 +371,17 @@ np.savetxt('{angleListFile}', angles, fmt='%.2f', delimiter=',')
 
             #  Defocus info:
             # "defocus1", "defocus2", "astigmatism", "phase_shift", "defocus_mean"
+            # Scipion stores the defocus in Angstroms, while cryoCAT/GAPSTOP expect it in micrometers
             logger.info(cyanStr(f'tsId = {tsId}: generating the wedge list file...'))
             nImgs = len(presentAcqOrders)
             defocusData = np.zeros((nImgs, 5))
             counter = 0
             for ctfTomo in ctf.iterItems(orderBy=[CTFTomo.INDEX_FIELD], direction='ASC'):
                 if ctfTomo.getAcquisitionOrder() in presentAcqOrders:
-                    defocusData[counter, 0] = ctfTomo.getDefocusU()
-                    defocusData[counter, 1] = ctfTomo.getDefocusV()
+                    defocusData[counter, 0] = ctfTomo.getDefocusU() * ANGS_TO_MICRONS
+                    defocusData[counter, 1] = ctfTomo.getDefocusV() * ANGS_TO_MICRONS
                     defocusData[counter, 2] = ctfTomo.getDefocusAngle()
-                    defocusData[counter, 4] = (ctfTomo.getDefocusU() + ctfTomo.getDefocusV()) / 2
+                    defocusData[counter, 4] = (ctfTomo.getDefocusU() + ctfTomo.getDefocusV()) / 2 * ANGS_TO_MICRONS
                     counter += 1
 
             # Tilt angles and dose
@@ -392,7 +395,9 @@ np.savetxt('{angleListFile}', angles, fmt='%.2f', delimiter=',')
             wedgesStarFile = self._getCryoCatWedgesFiles(tsId)
             binfactor = self.tomosBinning
             unBinnedtomoDims = np.array(tomo.getDimensions()) * binfactor
-            unbinnedApix = self.tomosSRate * binfactor
+            # GAPSTOP expects the unbinned pixel size in the wedge list (it multiplies it internally by the
+            # binning factor to get the pixel size of the tomogram)
+            unbinnedApix = self.tomosSRate / binfactor
             codePatch = f"""
 from cryocat import wedgeutils
 import numpy as np
@@ -405,7 +410,7 @@ dose_data = np.array({np.array2string(doseData, separator=', ')})
 wedgeutils.create_wedge_list_sg(
 tomo_id='{tomoObjId}',
 tomo_dim=tomo_dim,
-pixel_size={unbinnedApix:.3f},
+pixel_size={unbinnedApix:.4f},
 tlt_file=tlt_data,
 z_shift=0.0,
 ctf_file=ctf_data,

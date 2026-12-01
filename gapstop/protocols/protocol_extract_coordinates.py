@@ -40,6 +40,7 @@ from pyworkflow.protocol import PointerParam, IntParam, FloatParam, GT, STEPS_PA
 from pyworkflow.utils import Message, makePath
 from scipion.constants import PYTHON
 from tomo.constants import BOTTOM_LEFT_CORNER
+from gapstop.constants import MOTL_POSITION_OFFSET
 from tomo.objects import SetOfCoordinates3D, Tomogram, Coordinate3D, SetOfTomograms, SetOfTomoMasks
 from tomo.utils import getObjFromRelation
 
@@ -282,7 +283,9 @@ np.save('{outParticlesNpyFile}', data)
         matrix = self.eulerAngles2matrix(phi, theta, psi, sx, sy, sz)
         coord.setScore(score)
         coord.setVolume(tomo)
-        coord.setPosition(x, y, z, BOTTOM_LEFT_CORNER)
+        # 1-based motive list position -> 0-based Scipion position
+        coord.setPosition(x - MOTL_POSITION_OFFSET, y - MOTL_POSITION_OFFSET, z - MOTL_POSITION_OFFSET,
+                          BOTTOM_LEFT_CORNER)
         coord.setMatrix(matrix)
         return coord
 
