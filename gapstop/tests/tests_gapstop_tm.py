@@ -34,6 +34,7 @@ from pwem.objects import VolumeMask
 from tomo.objects import SetOfCTFTomoSeries, SetOfTiltSeries, SetOfCoordinates3D, TiltSeries, CTFTomoSeries, \
     SetOfTomograms
 from gapstop.protocols import ProtGapStopTemplateMatching, ProtGapStopExtractCoords
+from gapstop.protocols.protocol_extract_coordinates import THRESHOLD_PERCENTILE, THRESHOLD_SIGMA
 from pwem.protocols import ProtImportMask, ProtImportVolumes
 from pyworkflow.tests import setupTestProject, DataSet
 from pyworkflow.utils import magentaStr, cyanStr
@@ -248,15 +249,18 @@ class TestGapStopTM(TestBaseCentralizedLayer):
             self.assertGreater(tomo.getTomoNum(), 0)
             self.assertEqual(tomo.getSymmetry(), 'C6')
 
-    def _runGapStopExtractCoords(self, scoreTomos: SetOfGapStopScoreTomograms) \
+    def _runGapStopExtractCoords(self, scoreTomos: SetOfGapStopScoreTomograms,
+                                 thresholdMode: int = THRESHOLD_PERCENTILE) \
             -> Union[SetOfCoordinates3D, None]:
-        print(magentaStr("\n==> GapStop_TM == > extracting the coordinates"))
+        print(magentaStr(f"\n==> GapStop_TM == > extracting the coordinates (threshold mode {thresholdMode})"))
         protGapStopExtract = self.newProtocol(ProtGapStopExtractCoords,
                                               inScoreTomos=scoreTomos,
-                                              scoresThreshold=0.09,
+                                              thresholdMode=thresholdMode,
                                               percentile=99.9,
+                                              sigmaThreshold=3,
                                               partDiameter=self.particleDiameter,
                                               numberOfCoords=-1)
+        protGapStopExtract.setObjLabel(f'extract, threshold mode {thresholdMode}')
         self.launchProtocol(protGapStopExtract)
         return getattr(protGapStopExtract, protGapStopExtract._possibleOutputs.coordinates.name, None)
 
@@ -284,6 +288,14 @@ class TestGapStopTM(TestBaseCentralizedLayer):
         coords = self._runGapStopExtractCoords(scoreTomos)
         # Check the results of gapStop's extraction
         self._checkExtractedCoords(coords)
+        # Run the coordinate extraction using a sigma-based threshold
+        sigmaCoords = self._runGapStopExtractCoords(scoreTomos, thresholdMode=THRESHOLD_SIGMA)
+        self.checkCoordinates(outCoords=sigmaCoords,
+                              expectedBoxSize=self.particleDiameter,
+                              expectedSRate=self.sRateBin8,
+                              orientedParticles=True,
+                              orientedTolPercent=0.01)  # 1%
+        self.assertGreater(sigmaCoords.getSize(), 0)
 
     def testGapStop(self):
         importedTs, importedCtfs = self._runPreviousProtocols()

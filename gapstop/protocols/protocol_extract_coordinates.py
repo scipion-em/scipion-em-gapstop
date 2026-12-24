@@ -26,6 +26,7 @@
 # **************************************************************************
 from enum import Enum
 from os.path import join
+from typing import Tuple, Union
 
 import mrcfile
 import numpy as np
@@ -36,13 +37,19 @@ from gapstop.protocols.protocol_base import ProtGapStopBase
 from pwem.convert import transformations
 from pyworkflow import BETA
 from pyworkflow.object import Set
-from pyworkflow.protocol import PointerParam, IntParam, FloatParam, GT, STEPS_PARALLEL, LE, GE
+from pyworkflow.protocol import PointerParam, IntParam, FloatParam, EnumParam, GT, STEPS_PARALLEL, LE, GE
 from pyworkflow.utils import Message, makePath
 from scipion.constants import PYTHON
 from tomo.constants import BOTTOM_LEFT_CORNER
 from gapstop.constants import MOTL_POSITION_OFFSET
 from tomo.objects import SetOfCoordinates3D, Tomogram, Coordinate3D, SetOfTomograms, SetOfTomoMasks
 from tomo.utils import getObjFromRelation
+
+
+# Score threshold modes
+THRESHOLD_PERCENTILE = 0
+THRESHOLD_SIGMA = 1
+THRESHOLD_SCORE = 2
 
 
 class GSExtractCoordsOutputs(Enum):
@@ -89,15 +96,42 @@ class ProtGapStopExtractCoords(ProtGapStopBase):
                            'A smaller diameter can reduce noise by focusing on more compact groups, '
                            'while in other cases, a larger diameter may be necessary to cluster '
                            'larger and more spaced-out particles.')
+        form.addParam('thresholdMode', EnumParam,
+                      choices=['Percentile', 'Sigma', 'Score value'],
+                      default=THRESHOLD_PERCENTILE,
+                      display=EnumParam.DISPLAY_HLIST,
+                      important=True,
+                      label='Score threshold mode',
+                      help='How the score threshold is determined for each score tomogram:\n\n'
+                           '- *Percentile*: the threshold is the given percentile of the score tomogram. It keeps a '
+                           'fixed fraction of voxels, so the number of picks scales with the tomogram volume '
+                           'rather than with its particle content.\n\n'
+                           '- *Sigma*: the threshold is mean + N * std of the score tomogram. It is usually '
+                           'more stable across tomograms with different particle densities.\n\n'
+                           '- *Score value*: the same absolute score threshold is applied to all the score '
+                           'tomograms.')
         form.addParam('percentile', FloatParam,
                       default=99.5,
-                      important=True,
+                      condition=f'thresholdMode == {THRESHOLD_PERCENTILE}',
                       validators=[GE(0), LE(100)],
                       label='Percentile value',
                       help='Percentile value [in range [0, 100] of the GapStopScoreTomograms that will be used '
                            'to determine the best candidates to be particles. If a max. number of coordinates '
                            'per tomogram is provided, they will be the best N decending sorted by score. Normally, '
-                           'the recommended values are from 99.5 to 99.99.')
+                           'the recommended values are from 99.5 to 99.99, although for large tomograms with '
+                           'sparse particles values above 99.999 may be required.')
+        form.addParam('sigmaThreshold', FloatParam,
+                      default=8,
+                      condition=f'thresholdMode == {THRESHOLD_SIGMA}',
+                      label='Number of sigmas',
+                      help='The score threshold will be mean + N * std of each score tomogram. Values around 7-8 '
+                           'are a reasonable starting point. Inspect the score distribution to refine it.')
+        form.addParam('scoresThreshold', FloatParam,
+                      default=0.1,
+                      condition=f'thresholdMode == {THRESHOLD_SCORE}',
+                      label='Score threshold',
+                      help='Absolute score value. Only the score tomogram positions with a score above it will be '
+                           'considered as particle candidates.')
         form.addParam('numberOfCoords', IntParam,
                       default=-1,
                       label='Max no. coordinates per tomogram',
@@ -149,7 +183,7 @@ class ProtGapStopExtractCoords(ProtGapStopBase):
         scoresMap = sTomo.getFileName()
         # Get tomo_mask path if available for this tsId
         tomoMaskPath = self._getTomoMaskPath(tsId)
-        # scores_threshold = {self.scoresThreshold.get()},
+        scoresThreshold, sigmaThreshold = self._getThresholds(scoresMap)
         codePatch = f"""
 from cryocat import tmana        
 
@@ -160,8 +194,8 @@ angles_list='{sTomo.getAngleList()}',
 tomo_id={sTomo.getTomoNum()},
 particle_diameter={self.partDiameter.get()},
 object_id=None,
-scores_threshold={self._getScorePercentileValue(scoresMap)},
-sigma_threshold=None,
+scores_threshold={scoresThreshold},
+sigma_threshold={sigmaThreshold},
 cluster_size=None,
 n_particles=None,
 output_path='{outParticleListFile}',
@@ -220,12 +254,22 @@ tomo_mask={tomoMaskPath})
             return f"'{maskPath}'"
         return 'None'
 
+    def _getThresholds(self, scoresMap: str) -> Tuple[Union[float, None], Union[float, None]]:
+        """Returns the (scores_threshold, sigma_threshold) pair expected by cryocat's
+        scores_extract_particles. Only one of them is not None. In sigma mode, cryocat computes the
+        threshold as mean + N * std of the (masked, if a tomo mask is provided) score tomogram."""
+        mode = self.thresholdMode.get()
+        if mode == THRESHOLD_SIGMA:
+            return None, self.sigmaThreshold.get()
+        elif mode == THRESHOLD_SCORE:
+            return self.scoresThreshold.get(), None
+        return self._getScorePercentileValue(scoresMap), None
+
     def _getScorePercentileValue(self, tomoFileName: str) -> float:
         with mrcfile.mmap(tomoFileName) as mrc:
             data = mrc.data
             percentileVal = np.percentile(data, self.percentile.get())
-            return percentileVal
-
+            return float(percentileVal)
 
     def _loadParticleList(self, tsId: str) -> str:
         """The particle list is encoded in a .em file. Thus, it will be loaded and decoded. The data represented
